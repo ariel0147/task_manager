@@ -1,0 +1,8 @@
+services:
+  task-manager:
+    build: .
+    image: task-manager:latest
+    container_name: task-manager
+    ports:
+      - "80:80"
+    restart: unless-stopped

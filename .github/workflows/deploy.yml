@@ -1,0 +1,77 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/task-manager
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # בונה לשני סוגי מעבדים: שרתי אורקל חינמיים הם לפעמים ARM
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy docker-compose.yml to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          source: docker-compose.yml
+          target: ~/task_manager
+
+      - name: Run on server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          envs: DOCKERHUB_USERNAME
+          script: |
+            set -e
+            # התקנת דוקר בפעם הראשונה בלבד
+            if ! command -v docker >/dev/null 2>&1; then
+              curl -fsSL https://get.docker.com | sudo sh
+            fi
+            # פתיחת פורט 80 בחומת האש של השרת (פעם אחת)
+            if command -v iptables >/dev/null 2>&1; then
+              sudo iptables -C INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null \
+                || sudo iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT
+              sudo netfilter-persistent save 2>/dev/null || true
+            fi
+            cd ~/task_manager
+            sudo DOCKERHUB_USERNAME="$DOCKERHUB_USERNAME" docker compose pull
+            sudo DOCKERHUB_USERNAME="$DOCKERHUB_USERNAME" docker compose up -d
+            sudo docker image prune -f
+            sudo docker compose ps

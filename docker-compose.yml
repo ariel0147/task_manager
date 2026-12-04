@@ -1,7 +1,8 @@
 services:
   task-manager:
+    # בשרת: מושך את האימג' מ-Docker Hub. במחשב: אפשר גם לבנות עם --build
+    image: ${DOCKERHUB_USERNAME:-local}/task-manager:latest
     build: .
-    image: task-manager:latest
     container_name: task-manager
     ports:
       - "80:80"
